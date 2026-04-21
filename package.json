@@ -1,0 +1,27 @@
+{
+  "name": "customer-followup-tracker",
+  "version": "1.0.0",
+  "description": "命令行工具，扫描客户联系记录表格，提取最新跟进日期、下次计划联系日期和待办事项，生成本周跟进清单并标记休眠客户",
+  "main": "index.js",
+  "bin": {
+    "followup": "./index.js"
+  },
+  "scripts": {
+    "start": "node index.js"
+  },
+  "keywords": [
+    "customer",
+    "followup",
+    "tracking",
+    "excel",
+    "spreadsheet"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "xlsx": "^0.18.5",
+    "commander": "^11.1.0",
+    "chalk": "^4.1.2",
+    "date-fns": "^2.30.0"
+  }
+}
