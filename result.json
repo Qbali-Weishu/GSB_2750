@@ -1,0 +1,147 @@
+{
+  "generatedAt": "2026-04-21T13:15:12.152Z",
+  "followupList": [
+    {
+      "name": "吴十云计算",
+      "phone": "18799426251",
+      "latestFollowupDate": "2026-03-14",
+      "nextContactDate": "2026-04-21",
+      "urgency": 190,
+      "reasons": [
+        "休眠客户（38天未联系）",
+        "本周计划联系"
+      ],
+      "isDormant": true,
+      "overdueDays": 0,
+      "todos": [
+        "讨论年度合作计划",
+        "历史备注信息"
+      ],
+      "sources": [
+        "客户联系记录_2.xlsx > 客户跟进记录表",
+        "客户联系记录_2.xlsx > 历史联系记录"
+      ]
+    },
+    {
+      "name": "张三科技有限公司",
+      "phone": "13896593354",
+      "latestFollowupDate": "2026-03-11",
+      "nextContactDate": "2026-04-27",
+      "urgency": 140,
+      "reasons": [
+        "休眠客户（41天未联系）"
+      ],
+      "isDormant": true,
+      "overdueDays": 0,
+      "todos": [
+        "确认需求变更",
+        "历史备注信息"
+      ],
+      "sources": [
+        "客户联系记录_1.xlsx > 客户跟进记录表",
+        "客户联系记录_1.xlsx > 历史联系记录"
+      ]
+    },
+    {
+      "name": "钱七电子商务",
+      "phone": "18641905737",
+      "latestFollowupDate": "2026-03-08",
+      "nextContactDate": "2026-05-01",
+      "urgency": 140,
+      "reasons": [
+        "休眠客户（44天未联系）"
+      ],
+      "isDormant": true,
+      "overdueDays": 0,
+      "todos": [
+        "讨论合作方案",
+        "历史备注信息"
+      ],
+      "sources": [
+        "客户联系记录_2.xlsx > 客户跟进记录表",
+        "客户联系记录_2.xlsx > 历史联系记录"
+      ]
+    },
+    {
+      "name": "赵六网络科技",
+      "phone": "13979854956",
+      "latestFollowupDate": "2026-04-18",
+      "nextContactDate": "2026-04-21",
+      "urgency": 50,
+      "reasons": [
+        "本周计划联系"
+      ],
+      "isDormant": false,
+      "overdueDays": 0,
+      "todos": [
+        "预约上门拜访",
+        "历史备注信息"
+      ],
+      "sources": [
+        "客户联系记录_1.xlsx > 客户跟进记录表",
+        "客户联系记录_1.xlsx > 历史联系记录"
+      ]
+    },
+    {
+      "name": "李四进出口贸易",
+      "phone": "18746120313",
+      "latestFollowupDate": "2026-04-12",
+      "nextContactDate": "2026-04-18",
+      "urgency": 10,
+      "reasons": [
+        "计划联系日期已过3天"
+      ],
+      "isDormant": false,
+      "overdueDays": 3,
+      "todos": [
+        "确认需求变更",
+        "历史备注信息"
+      ],
+      "sources": [
+        "客户联系记录_1.xlsx > 客户跟进记录表",
+        "客户联系记录_1.xlsx > 历史联系记录"
+      ]
+    },
+    {
+      "name": "王五智能制造",
+      "phone": "13963270344",
+      "latestFollowupDate": "2026-04-11",
+      "nextContactDate": "2026-04-18",
+      "urgency": 10,
+      "reasons": [
+        "计划联系日期已过3天"
+      ],
+      "isDormant": false,
+      "overdueDays": 3,
+      "todos": [
+        "发送产品资料",
+        "历史备注信息"
+      ],
+      "sources": [
+        "客户联系记录_1.xlsx > 客户跟进记录表",
+        "客户联系记录_1.xlsx > 历史联系记录"
+      ]
+    },
+    {
+      "name": "孙八软件开发",
+      "phone": "18749144017",
+      "latestFollowupDate": "2026-04-14",
+      "nextContactDate": "2026-04-18",
+      "urgency": 10,
+      "reasons": [
+        "计划联系日期已过3天"
+      ],
+      "isDormant": false,
+      "overdueDays": 3,
+      "todos": [
+        "跟进合同签订进度",
+        "历史备注信息"
+      ],
+      "sources": [
+        "客户联系记录_2.xlsx > 客户跟进记录表",
+        "客户联系记录_2.xlsx > 历史联系记录"
+      ]
+    }
+  ],
+  "dormantList": []
+}
