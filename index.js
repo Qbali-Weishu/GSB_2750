@@ -23,10 +23,18 @@ const {
   isBefore
 } = require('date-fns');
 
+const DEFAULT_COLUMN_MAPPING = {
+  customerName: ['客户名称', '客户名', '客户', '姓名', '客户姓名', '名称'],
+  followupDate: ['跟进日期', '联系日期', '沟通日期', '日期', '拜访日期'],
+  nextContactDate: ['下次联系', '下次跟进', '计划日期', '计划时间', '下次联系日期', '下次跟进日期'],
+  todo: ['待办事项', '待办', '跟进内容', '事项'],
+  phone: ['电话', '手机', '联系方式', '联系电话', '手机号']
+};
+
 program
   .name('followup')
   .description('客户跟进清单生成工具')
-  .version('1.1.0');
+  .version('1.2.0');
 
 program
   .command('scan')
@@ -35,11 +43,15 @@ program
   .option('-d, --days <number>', '休眠客户判定天数（默认30天）', parseInt)
   .option('-w, --week-offset <number>', '周偏移量（0为当前周，1为下周，默认0）', parseInt)
   .option('-o, --output <file>', '输出结果到指定文件（支持.txt, .json）')
+  .option('-e, --exclude <pattern...>', '跳过指定目录或文件模式（如 "*.tmp.xlsx" "历史备份/*"）')
+  .option('-c, --config <file>', '使用指定配置文件（默认使用 followup.config.json）')
   .action((directory, options) => {
     const config = {
       dormancyDays: options.days || 30,
       weekOffset: options.weekOffset || 0,
-      outputFile: options.output
+      outputFile: options.output,
+      excludePatterns: options.exclude || [],
+      configFile: options.config
     };
     runScan(directory, config);
   });
@@ -58,11 +70,108 @@ program
     generateMockData(outputDirectory, config);
   });
 
+program
+  .command('init-config')
+  .description('初始化配置文件模板')
+  .argument('[output-file]', '输出文件路径（默认 followup.config.json）')
+  .action((outputFile) => {
+    initConfig(outputFile || 'followup.config.json');
+  });
+
 program.parse();
+
+function loadConfig(configFile) {
+  let columnMapping = { ...DEFAULT_COLUMN_MAPPING };
+  
+  const possibleConfigFiles = [
+    configFile,
+    'followup.config.json',
+    path.join(process.cwd(), 'followup.config.json'),
+    path.join(process.cwd(), '.followuprc.json')
+  ];
+  
+  for (const cfgFile of possibleConfigFiles) {
+    if (cfgFile && fs.existsSync(cfgFile)) {
+      try {
+        const content = fs.readFileSync(cfgFile, 'utf8');
+        const userConfig = JSON.parse(content);
+        
+        if (userConfig.columnMapping) {
+          columnMapping = { ...DEFAULT_COLUMN_MAPPING };
+          for (const key in userConfig.columnMapping) {
+            if (Array.isArray(userConfig.columnMapping[key])) {
+              columnMapping[key] = userConfig.columnMapping[key];
+            }
+          }
+        }
+        
+        console.log(chalk.green(`✅ 已加载配置文件: ${cfgFile}`));
+        return columnMapping;
+      } catch (error) {
+        console.log(chalk.yellow(`⚠️ 解析配置文件失败: ${error.message}，使用默认配置`));
+        return columnMapping;
+      }
+    }
+  }
+  
+  return columnMapping;
+}
+
+function initConfig(outputFile) {
+  const template = {
+    comment: '列名映射配置，每个字段可以配置多个候选关键词',
+    columnMapping: {
+      customerName: ['客户名称', '客户名', '客户', '姓名', '客户姓名', '名称'],
+      followupDate: ['跟进日期', '联系日期', '沟通日期', '日期', '拜访日期'],
+      nextContactDate: ['下次联系', '下次跟进', '计划日期', '计划时间', '下次联系日期', '下次跟进日期'],
+      todo: ['待办事项', '待办', '跟进内容', '事项'],
+      phone: ['电话', '手机', '联系方式', '联系电话', '手机号']
+    },
+    example: {
+      description: '你可以添加自己的列名，例如：',
+      customerName: ['Client Name', 'Account Name', '公司名称', '企业名称'],
+      followupDate: ['Last Contact', '上次联系时间'],
+      nextContactDate: ['Next Follow-up', '下次跟进日期'],
+      todo: ['Task', 'Action Item', '需要跟进事项'],
+      phone: ['Mobile', 'Contact Number']
+    }
+  };
+  
+  if (fs.existsSync(outputFile)) {
+    console.log(chalk.red(`❌ 文件已存在: ${outputFile}`));
+    return;
+  }
+  
+  fs.writeFileSync(outputFile, JSON.stringify(template, null, 2), 'utf8');
+  console.log(chalk.green(`✅ 配置文件已创建: ${outputFile}`));
+  console.log(chalk.gray('\n请根据需要修改 columnMapping 部分。'));
+}
+
+function matchesExcludePattern(filePath, excludePatterns) {
+  if (!excludePatterns || excludePatterns.length === 0) return false;
+  
+  const normalizedPath = filePath.replace(/\\/g, '/');
+  
+  for (const pattern of excludePatterns) {
+    const regexPattern = pattern
+      .replace(/\./g, '\\.')
+      .replace(/\*/g, '.*')
+      .replace(/\?/g, '.');
+    
+    const regex = new RegExp(`^${regexPattern}$|/${regexPattern}$`);
+    
+    if (regex.test(normalizedPath)) {
+      return true;
+    }
+  }
+  
+  return false;
+}
 
 function runScan(directory, config) {
   const parseErrors = [];
   const outputLines = [];
+  const columnMapping = loadConfig(config.configFile);
   
   const log = (msg) => {
     console.log(msg);
@@ -72,7 +181,11 @@ function runScan(directory, config) {
   log(chalk.blue('\n🔍 开始扫描客户联系记录...\n'));
   log(chalk.gray(`配置：休眠判定=${config.dormancyDays}天，周偏移=${config.weekOffset}\n`));
 
-  const excelFiles = findExcelFiles(directory);
+  if (config.excludePatterns.length > 0) {
+    log(chalk.gray(`排除模式: ${config.excludePatterns.join(', ')}\n`));
+  }
+
+  const excelFiles = findExcelFiles(directory, config.excludePatterns);
   if (excelFiles.length === 0) {
     log(chalk.yellow('❌ 未找到任何Excel文件'));
     return;
@@ -82,12 +195,13 @@ function runScan(directory, config) {
 
   const allRecords = [];
   excelFiles.forEach(file => {
-    const result = parseExcelFile(file);
+    const result = parseExcelFile(file, columnMapping);
     allRecords.push(...result.records);
     if (result.error) {
       parseErrors.push({
         file: path.basename(file),
-        error: result.error
+        error: result.error,
+        isEncrypted: result.isEncrypted
       });
     }
   });
@@ -138,13 +252,18 @@ function runScan(directory, config) {
   }
 }
 
-function findExcelFiles(directory) {
+function findExcelFiles(directory, excludePatterns) {
   const files = [];
   
   function scanDir(dir) {
     const items = fs.readdirSync(dir, { withFileTypes: true });
     items.forEach(item => {
       const fullPath = path.join(dir, item.name);
+      
+      if (matchesExcludePattern(fullPath, excludePatterns)) {
+        return;
+      }
+      
       if (item.isDirectory()) {
         scanDir(fullPath);
       } else if (item.isFile()) {
@@ -163,7 +282,7 @@ function findExcelFiles(directory) {
   return files;
 }
 
-function parseExcelFile(filePath) {
+function parseExcelFile(filePath, columnMapping) {
   const records = [];
   const ext = path.extname(filePath).toLowerCase();
   
@@ -191,11 +310,11 @@ function parseExcelFile(filePath) {
       
       if (jsonData.length > 1) {
         const headers = normalizeHeaders(jsonData[0]);
-        const customerNameIndex = findHeaderIndex(headers, ['客户名称', '客户名', '客户', '姓名', '客户姓名', '名称']);
-        const followupDateIndex = findHeaderIndex(headers, ['跟进日期', '联系日期', '沟通日期', '日期', '拜访日期']);
-        const nextContactIndex = findHeaderIndex(headers, ['下次联系', '下次跟进', '计划日期', '计划时间', '下次联系日期', '下次跟进日期']);
-        const todoIndex = findHeaderIndex(headers, ['待办事项', '待办', '跟进内容', '事项']);
-        const phoneIndex = findHeaderIndex(headers, ['电话', '手机', '联系方式', '联系电话', '手机号']);
+        const customerNameIndex = findHeaderIndex(headers, columnMapping.customerName);
+        const followupDateIndex = findHeaderIndex(headers, columnMapping.followupDate);
+        const nextContactIndex = findHeaderIndex(headers, columnMapping.nextContactDate);
+        const todoIndex = findHeaderIndex(headers, columnMapping.todo);
+        const phoneIndex = findHeaderIndex(headers, columnMapping.phone);
         
         for (let i = 1; i < jsonData.length; i++) {
           const row = jsonData[i];
@@ -236,9 +355,25 @@ function parseExcelFile(filePath) {
       }
     });
     
-    return { records, error: null };
+    return { records, error: null, isEncrypted: false };
   } catch (error) {
-    return { records, error: error.message };
+    const errorMsg = error.message || '';
+    const isEncrypted = 
+      errorMsg.includes('encrypted') || 
+      errorMsg.includes('password') ||
+      errorMsg.includes('加密') ||
+      errorMsg.includes('corrupt') ||
+      (errorMsg.includes('file') && errorMsg.includes('format'));
+    
+    if (isEncrypted) {
+      return { 
+        records, 
+        error: '文件已加密或格式损坏，需要密码才能打开',
+        isEncrypted: true 
+      };
+    }
+    
+    return { records, error: errorMsg, isEncrypted: false };
   }
 }
 
@@ -375,19 +510,21 @@ function generateFollowupList(customers, weekStart, weekEnd, dormancyDays, today
     let reason = [];
     let isDormant = false;
     let overdueDays = 0;
+    let dormantOverdueDays = 0;
+    let noFollowupRecord = false;
+    let hasThisWeekPlan = false;
+    let contactOverdueDays = 0;
     
     if (customer.latestFollowupDate) {
       const daysSinceFollowup = differenceInDays(today, customer.latestFollowupDate);
       if (daysSinceFollowup > dormancyDays) {
         isDormant = true;
-        const dormantOverdue = daysSinceFollowup - dormancyDays;
-        
-        urgency += dormantOverdue * 100;
+        dormantOverdueDays = daysSinceFollowup - dormancyDays;
         reason.push(`休眠客户（${daysSinceFollowup}天未联系）`);
       }
     } else {
       isDormant = true;
-      urgency += 99999;
+      noFollowupRecord = true;
       reason.push('休眠客户（无联系记录）');
     }
     
@@ -397,40 +534,47 @@ function generateFollowupList(customers, weekStart, weekEnd, dormancyDays, today
       const we = endOfDay(weekEnd);
       
       if (isWithinInterval(nextDate, { start: ws, end: we })) {
-        urgency += 50;
+        hasThisWeekPlan = true;
         reason.push('本周计划联系');
       }
       
       if (isBefore(nextDate, todayStart)) {
-        overdueDays = differenceInDays(todayStart, nextDate);
-        if (overdueDays <= 3) {
-          urgency += 10;
-          reason.push(`计划联系日期已过${overdueDays}天`);
-        } else if (overdueDays <= 7) {
-          urgency += 20;
-          reason.push(`计划联系日期已过${overdueDays}天`);
-        } else if (overdueDays <= 14) {
-          urgency += 30;
-          reason.push(`计划联系日期已过${overdueDays}天`);
-        } else {
-          urgency += 40;
-          reason.push(`计划联系日期已过${overdueDays}天`);
-        }
+        contactOverdueDays = differenceInDays(todayStart, nextDate);
+        reason.push(`计划联系日期已过${contactOverdueDays}天`);
       }
     }
     
-    if (urgency > 0) {
+    urgency = 0;
+    if (noFollowupRecord) {
+      urgency += 1000000;
+    }
+    urgency += dormantOverdueDays * 1000;
+    if (hasThisWeekPlan) {
+      urgency += 500;
+    }
+    urgency += contactOverdueDays * 100;
+    
+    if (isDormant || hasThisWeekPlan || contactOverdueDays > 0) {
       followupList.push({
         ...customer,
         urgency,
         reasons: reason,
         isDormant,
-        overdueDays
+        noFollowupRecord,
+        dormantOverdueDays,
+        hasThisWeekPlan,
+        contactOverdueDays,
+        overdueDays: contactOverdueDays
       });
     }
   });
   
-  followupList.sort((a, b) => b.urgency - a.urgency);
+  followupList.sort((a, b) => {
+    if (b.urgency !== a.urgency) {
+      return b.urgency - a.urgency;
+    }
+    return a.name.localeCompare(b.name, 'zh-CN');
+  });
   
   return followupList;
 }
@@ -452,8 +596,8 @@ function printFollowupList(list, log) {
     const statusColor = item.isDormant ? chalk.red : chalk.yellow;
     const number = String(index + 1).padStart(2, '0');
     
-    log(`\n${chalk.bold(`[${number}]`)} ${chalk.bold.blue(item.name)} ${item.phone ? chalk.gray(`(${item.phone})`) : ''}`);
-    log(`   ${statusColor('⚠️ 优先级: ' + item.reasons.join(', '))}`);
+    log(`\n${chalk.bold(`[${number}]`)} ${chalk.bold.blue(item.name)} ${item.phone ? chalk.gray(`(${item.phone})`) : ''} ${chalk.gray(`[优先级: ${item.urgency}]`)}`);
+    log(`   ${statusColor('⚠️ 优先级原因: ' + item.reasons.join(', '))}`);
     
     if (item.latestFollowupDate) {
       log(`   ${chalk.gray('📝 最新跟进: ')}${format(item.latestFollowupDate, 'yyyy-MM-dd')}`);
@@ -502,12 +646,27 @@ function printDormantList(list, dormancyDays, log) {
 }
 
 function printParseErrors(errors, log) {
-  log(chalk.bold.yellow(`\n⚠️ 解析失败汇总（共${errors.length}个文件）`));
-  log(chalk.gray('='.repeat(80)));
-  errors.forEach((err, index) => {
-    log(`\n${chalk.bold(`[${index + 1}]`)} ${chalk.red(err.file)}`);
-    log(`   ${chalk.yellow('错误: ' + err.error)}`);
-  });
+  const encryptedErrors = errors.filter(e => e.isEncrypted);
+  const otherErrors = errors.filter(e => !e.isEncrypted);
+  
+  if (encryptedErrors.length > 0) {
+    log(chalk.bold.yellow(`\n⚠️ 加密/损坏文件（共${encryptedErrors.length}个）`));
+    log(chalk.gray('='.repeat(80)));
+    encryptedErrors.forEach((err, index) => {
+      log(`\n${chalk.bold(`[${index + 1}]`)} ${chalk.red(err.file)}`);
+      log(`   ${chalk.yellow('状态: ' + err.error)}`);
+      log(`   ${chalk.gray('💡 建议: 请输入密码解锁文件，或使用 --exclude 参数跳过该文件')}`);
+    });
+  }
+  
+  if (otherErrors.length > 0) {
+    log(chalk.bold.yellow(`\n⚠️ 解析失败文件（共${otherErrors.length}个）`));
+    log(chalk.gray('='.repeat(80)));
+    otherErrors.forEach((err, index) => {
+      log(`\n${chalk.bold(`[${index + 1}]`)} ${chalk.red(err.file)}`);
+      log(`   ${chalk.yellow('错误: ' + err.error)}`);
+    });
+  }
   log('');
 }
 

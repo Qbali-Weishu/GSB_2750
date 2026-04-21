@@ -1,0 +1,67 @@
+{
+  "comment": "列名映射配置，每个字段可以配置多个候选关键词",
+  "columnMapping": {
+    "customerName": [
+      "客户名称",
+      "客户名",
+      "客户",
+      "姓名",
+      "客户姓名",
+      "名称"
+    ],
+    "followupDate": [
+      "跟进日期",
+      "联系日期",
+      "沟通日期",
+      "日期",
+      "拜访日期"
+    ],
+    "nextContactDate": [
+      "下次联系",
+      "下次跟进",
+      "计划日期",
+      "计划时间",
+      "下次联系日期",
+      "下次跟进日期"
+    ],
+    "todo": [
+      "待办事项",
+      "待办",
+      "跟进内容",
+      "事项"
+    ],
+    "phone": [
+      "电话",
+      "手机",
+      "联系方式",
+      "联系电话",
+      "手机号"
+    ]
+  },
+  "example": {
+    "description": "你可以添加自己的列名，例如：",
+    "customerName": [
+      "Client Name",
+      "Account Name",
+      "公司名称",
+      "企业名称"
+    ],
+    "followupDate": [
+      "Last Contact",
+      "上次联系时间"
+    ],
+    "nextContactDate": [
+      "Next Follow-up",
+      "下次跟进日期"
+    ],
+    "todo": [
+      "Task",
+      "Action Item",
+      "需要跟进事项"
+    ],
+    "phone": [
+      "Mobile",
+      "Contact Number"
+    ]
+  }
+}
