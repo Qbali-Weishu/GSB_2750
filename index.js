@@ -119,15 +119,13 @@ function runScan(directory, config) {
   }
 
   const allDormant = findDormantCustomers(customerData, config.dormancyDays, today);
-  const followupNames = new Set(followupList.map(c => c.name));
-  const dormantCustomers = allDormant.filter(c => !followupNames.has(c.name));
   
-  if (dormantCustomers.length > 0) {
-    log(chalk.bold.red(`\n⚠️ 休眠客户（超过${config.dormancyDays}天未联系）`));
+  if (allDormant.length > 0) {
+    log(chalk.bold.red(`\n⚠️ 休眠客户（超过${config.dormancyDays}天未联系，共${allDormant.length}个）`));
     log(chalk.gray('='.repeat(80)));
-    printDormantList(dormantCustomers, config.dormancyDays, log);
+    printDormantList(allDormant, config.dormancyDays, log);
   } else {
-    log(chalk.green('\n✅ 没有休眠客户\n'));
+    log(chalk.green('\n✅ 无休眠客户\n'));
   }
 
   if (parseErrors.length > 0) {
@@ -135,7 +133,7 @@ function runScan(directory, config) {
   }
 
   if (config.outputFile) {
-    saveOutput(config.outputFile, outputLines, followupList, dormantCustomers);
+    saveOutput(config.outputFile, outputLines, followupList, allDormant);
     log(chalk.green(`\n💾 结果已保存到: ${config.outputFile}`));
   }
 }
@@ -196,7 +194,7 @@ function parseExcelFile(filePath) {
         const customerNameIndex = findHeaderIndex(headers, ['客户名称', '客户名', '客户', '姓名', '客户姓名', '名称']);
         const followupDateIndex = findHeaderIndex(headers, ['跟进日期', '联系日期', '沟通日期', '日期', '拜访日期']);
         const nextContactIndex = findHeaderIndex(headers, ['下次联系', '下次跟进', '计划日期', '计划时间', '下次联系日期', '下次跟进日期']);
-        const todoIndex = findHeaderIndex(headers, ['待办事项', '待办', '备注', '跟进内容', '事项']);
+        const todoIndex = findHeaderIndex(headers, ['待办事项', '待办', '跟进内容', '事项']);
         const phoneIndex = findHeaderIndex(headers, ['电话', '手机', '联系方式', '联系电话', '手机号']);
         
         for (let i = 1; i < jsonData.length; i++) {
@@ -383,20 +381,13 @@ function generateFollowupList(customers, weekStart, weekEnd, dormancyDays, today
       if (daysSinceFollowup > dormancyDays) {
         isDormant = true;
         const dormantOverdue = daysSinceFollowup - dormancyDays;
-        if (dormantOverdue <= 3) {
-          urgency += 100;
-        } else if (dormantOverdue <= 7) {
-          urgency += 120;
-        } else if (dormantOverdue <= 14) {
-          urgency += 140;
-        } else {
-          urgency += 160;
-        }
+        
+        urgency += dormantOverdue * 100;
         reason.push(`休眠客户（${daysSinceFollowup}天未联系）`);
       }
     } else {
       isDormant = true;
-      urgency += 160;
+      urgency += 99999;
       reason.push('休眠客户（无联系记录）');
     }
     
@@ -412,21 +403,19 @@ function generateFollowupList(customers, weekStart, weekEnd, dormancyDays, today
       
       if (isBefore(nextDate, todayStart)) {
         overdueDays = differenceInDays(todayStart, nextDate);
-        let overdueScore = 0;
         if (overdueDays <= 3) {
-          overdueScore = 10;
+          urgency += 10;
           reason.push(`计划联系日期已过${overdueDays}天`);
         } else if (overdueDays <= 7) {
-          overdueScore = 20;
+          urgency += 20;
           reason.push(`计划联系日期已过${overdueDays}天`);
         } else if (overdueDays <= 14) {
-          overdueScore = 30;
+          urgency += 30;
           reason.push(`计划联系日期已过${overdueDays}天`);
         } else {
-          overdueScore = 50;
+          urgency += 40;
           reason.push(`计划联系日期已过${overdueDays}天`);
         }
-        urgency += overdueScore;
       }
     }
     
