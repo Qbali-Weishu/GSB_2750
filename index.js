@@ -27,9 +27,33 @@ const DEFAULT_COLUMN_MAPPING = {
   customerName: ['客户名称', '客户名', '客户', '姓名', '客户姓名', '名称'],
   followupDate: ['跟进日期', '联系日期', '沟通日期', '日期', '拜访日期'],
   nextContactDate: ['下次联系', '下次跟进', '计划日期', '计划时间', '下次联系日期', '下次跟进日期'],
-  todo: ['待办事项', '待办', '跟进内容', '事项'],
+  todo: ['待办事项', '待办', '事项'],
   phone: ['电话', '手机', '联系方式', '联系电话', '手机号']
 };
+
+const DEFAULT_DATE_FORMATS = [
+  {
+    name: 'ISO格式 (yyyy-MM-dd)',
+    pattern: /^(\d{4})-(\d{1,2})-(\d{1,2})/,
+    groups: { year: 1, month: 2, day: 3 }
+  },
+  {
+    name: '中文格式 (yyyy年MM月dd日)',
+    pattern: /^(\d{4})年(\d{1,2})月(\d{1,2})日/,
+    groups: { year: 1, month: 2, day: 3 }
+  },
+  {
+    name: '点格式 (yyyy.MM.dd)',
+    pattern: /^(\d{4})\.(\d{1,2})\.(\d{1,2})/,
+    groups: { year: 1, month: 2, day: 3 }
+  },
+  {
+    name: '斜杠格式 (MM/dd/yyyy 或 dd/MM/yyyy)',
+    pattern: /^(\d{1,2})\/(\d{1,2})\/(\d{4})/,
+    groups: { year: 3, month: 1, day: 2 },
+    autoSwap: true
+  }
+];
 
 program
   .name('followup')
@@ -82,6 +106,7 @@ program.parse();
 
 function loadConfig(configFile) {
   let columnMapping = { ...DEFAULT_COLUMN_MAPPING };
+  let dateFormats = [...DEFAULT_DATE_FORMATS];
   
   const possibleConfigFiles = [
     configFile,
@@ -105,35 +130,74 @@ function loadConfig(configFile) {
           }
         }
         
+        if (userConfig.dateFormats && Array.isArray(userConfig.dateFormats)) {
+          dateFormats = userConfig.dateFormats.map(df => {
+            if (df.pattern && typeof df.pattern === 'string') {
+              return {
+                ...df,
+                pattern: new RegExp(df.pattern)
+              };
+            }
+            return df;
+          });
+        }
+        
         console.log(chalk.green(`✅ 已加载配置文件: ${cfgFile}`));
-        return columnMapping;
+        return { columnMapping, dateFormats };
       } catch (error) {
         console.log(chalk.yellow(`⚠️ 解析配置文件失败: ${error.message}，使用默认配置`));
-        return columnMapping;
+        return { columnMapping, dateFormats };
       }
     }
   }
   
-  return columnMapping;
+  return { columnMapping, dateFormats };
 }
 
 function initConfig(outputFile) {
   const template = {
-    comment: '列名映射配置，每个字段可以配置多个候选关键词',
+    comment: '客户跟进工具配置文件',
     columnMapping: {
       customerName: ['客户名称', '客户名', '客户', '姓名', '客户姓名', '名称'],
       followupDate: ['跟进日期', '联系日期', '沟通日期', '日期', '拜访日期'],
       nextContactDate: ['下次联系', '下次跟进', '计划日期', '计划时间', '下次联系日期', '下次跟进日期'],
-      todo: ['待办事项', '待办', '跟进内容', '事项'],
+      todo: ['待办事项', '待办', '事项'],
       phone: ['电话', '手机', '联系方式', '联系电话', '手机号']
     },
+    dateFormats: [
+      {
+        name: 'ISO格式 (yyyy-MM-dd)',
+        pattern: '^(\\d{4})-(\\d{1,2})-(\\d{1,2})',
+        groups: { year: 1, month: 2, day: 3 }
+      },
+      {
+        name: '中文格式 (yyyy年MM月dd日)',
+        pattern: '^(\\d{4})年(\\d{1,2})月(\\d{1,2})日',
+        groups: { year: 1, month: 2, day: 3 }
+      },
+      {
+        name: '斜杠格式 (MM/dd/yyyy 或 dd/MM/yyyy)',
+        pattern: '^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})',
+        groups: { year: 3, month: 1, day: 2 },
+        autoSwap: true,
+        description: 'autoSwap: 如果month>12则交换month和day'
+      }
+    ],
     example: {
-      description: '你可以添加自己的列名，例如：',
-      customerName: ['Client Name', 'Account Name', '公司名称', '企业名称'],
-      followupDate: ['Last Contact', '上次联系时间'],
-      nextContactDate: ['Next Follow-up', '下次跟进日期'],
-      todo: ['Task', 'Action Item', '需要跟进事项'],
-      phone: ['Mobile', 'Contact Number']
+      columnMapping: {
+        customerName: ['Client Name', 'Account Name', '公司名称', '企业名称'],
+        followupDate: ['Last Contact', '上次联系时间'],
+        nextContactDate: ['Next Follow-up', '下次跟进日期'],
+        todo: ['Task', 'Action Item', '需要跟进事项'],
+        phone: ['Mobile', 'Contact Number']
+      },
+      dateFormats: [
+        {
+          name: '短日期格式 (dd-MM-yyyy)',
+          pattern: '^(\\d{1,2})-(\\d{1,2})-(\\d{4})',
+          groups: { year: 3, month: 2, day: 1 }
+        }
+      ]
     }
   };
   
@@ -144,7 +208,7 @@ function initConfig(outputFile) {
   
   fs.writeFileSync(outputFile, JSON.stringify(template, null, 2), 'utf8');
   console.log(chalk.green(`✅ 配置文件已创建: ${outputFile}`));
-  console.log(chalk.gray('\n请根据需要修改 columnMapping 部分。'));
+  console.log(chalk.gray('\n请根据需要修改 columnMapping 和 dateFormats 部分。'));
 }
 
 function matchesExcludePattern(filePath, excludePatterns) {
@@ -171,7 +235,7 @@ function matchesExcludePattern(filePath, excludePatterns) {
 function runScan(directory, config) {
   const parseErrors = [];
   const outputLines = [];
-  const columnMapping = loadConfig(config.configFile);
+  const { columnMapping, dateFormats } = loadConfig(config.configFile);
   
   const log = (msg) => {
     console.log(msg);
@@ -195,7 +259,7 @@ function runScan(directory, config) {
 
   const allRecords = [];
   excelFiles.forEach(file => {
-    const result = parseExcelFile(file, columnMapping);
+    const result = parseExcelFile(file, columnMapping, dateFormats);
     allRecords.push(...result.records);
     if (result.error) {
       parseErrors.push({
@@ -282,7 +346,7 @@ function findExcelFiles(directory, excludePatterns) {
   return files;
 }
 
-function parseExcelFile(filePath, columnMapping) {
+function parseExcelFile(filePath, columnMapping, dateFormats) {
   const records = [];
   const ext = path.extname(filePath).toLowerCase();
   
@@ -332,7 +396,7 @@ function parseExcelFile(filePath, columnMapping) {
           
           if (followupDateIndex !== -1 && row[followupDateIndex]) {
             const dateVal = row[followupDateIndex];
-            const parsedDate = parseDateValue(dateVal);
+            const parsedDate = parseDateValue(dateVal, dateFormats);
             if (parsedDate) {
               record.followupDate = parsedDate;
             }
@@ -340,7 +404,7 @@ function parseExcelFile(filePath, columnMapping) {
           
           if (nextContactIndex !== -1 && row[nextContactIndex]) {
             const dateVal = row[nextContactIndex];
-            const parsedDate = parseDateValue(dateVal);
+            const parsedDate = parseDateValue(dateVal, dateFormats);
             if (parsedDate) {
               record.nextContactDate = parsedDate;
             }
@@ -394,7 +458,7 @@ function findHeaderIndex(headers, keywords) {
   return -1;
 }
 
-function parseDateValue(value) {
+function parseDateValue(value, dateFormats) {
   if (!value) return null;
   
   if (value instanceof Date) {
@@ -413,28 +477,36 @@ function parseDateValue(value) {
   if (typeof value === 'string') {
     value = value.trim();
     
-    const isoMatch = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-    if (isoMatch) {
-      const date = new Date(isoMatch[1], parseInt(isoMatch[2]) - 1, isoMatch[3]);
-      if (isValid(date)) return date;
-    }
-    
-    const cnMatch = value.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日/);
-    if (cnMatch) {
-      const date = new Date(cnMatch[1], parseInt(cnMatch[2]) - 1, cnMatch[3]);
-      if (isValid(date)) return date;
-    }
-    
-    const slashMatch = value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (slashMatch) {
-      const date = new Date(slashMatch[3], parseInt(slashMatch[1]) - 1, slashMatch[2]);
-      if (isValid(date)) return date;
-    }
-    
-    const dotMatch = value.match(/^(\d{4})\.(\d{1,2})\.(\d{1,2})/);
-    if (dotMatch) {
-      const date = new Date(dotMatch[1], parseInt(dotMatch[2]) - 1, dotMatch[3]);
-      if (isValid(date)) return date;
+    if (dateFormats && Array.isArray(dateFormats)) {
+      for (const fmt of dateFormats) {
+        if (!fmt.pattern || !fmt.groups) continue;
+        
+        let match;
+        if (fmt.pattern instanceof RegExp) {
+          match = value.match(fmt.pattern);
+        } else if (typeof fmt.pattern === 'string') {
+          match = value.match(new RegExp(fmt.pattern));
+        }
+        
+        if (match) {
+          let year = parseInt(match[fmt.groups.year]);
+          let month = parseInt(match[fmt.groups.month]);
+          let day = parseInt(match[fmt.groups.day]);
+          
+          if (fmt.autoSwap) {
+            if (month > 12 && day <= 12) {
+              const temp = month;
+              month = day;
+              day = temp;
+            }
+          }
+          
+          const date = new Date(year, month - 1, day);
+          if (isValid(date)) {
+            return date;
+          }
+        }
+      }
     }
   }
   
@@ -546,13 +618,27 @@ function generateFollowupList(customers, weekStart, weekEnd, dormancyDays, today
     
     urgency = 0;
     if (noFollowupRecord) {
-      urgency += 1000000;
+      urgency += 10000;
+      if (customer.latestFollowupDate) {
+        const daysSinceFollowup = differenceInDays(today, customer.latestFollowupDate);
+        const dormantOverdue = Math.max(0, daysSinceFollowup - dormancyDays);
+        urgency += dormantOverdue * 10;
+      }
     }
-    urgency += dormantOverdueDays * 1000;
-    if (hasThisWeekPlan) {
-      urgency += 500;
+    
+    if (isDormant) {
+      urgency += dormantOverdueDays * 10;
+      if (hasThisWeekPlan) {
+        urgency += 10;
+      }
+      urgency += contactOverdueDays * 5;
+    } else {
+      urgency += dormantOverdueDays * 10;
+      if (hasThisWeekPlan) {
+        urgency += 100;
+      }
+      urgency += contactOverdueDays * 20;
     }
-    urgency += contactOverdueDays * 100;
     
     if (isDormant || hasThisWeekPlan || contactOverdueDays > 0) {
       followupList.push({
