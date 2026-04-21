@@ -5,6 +5,8 @@ const path = require('path');
 const XLSX = require('xlsx');
 const { program } = require('commander');
 const chalk = require('chalk');
+const iconv = require('iconv-lite');
+const jschardet = require('jschardet');
 const { 
   format, 
   parseISO, 
@@ -16,15 +18,15 @@ const {
   endOfWeek, 
   differenceInDays, 
   addDays,
+  addWeeks,
   isAfter,
   isBefore
 } = require('date-fns');
-const { zhCN } = require('date-fns/locale');
 
 program
   .name('followup')
   .description('客户跟进清单生成工具')
-  .version('1.0.0');
+  .version('1.1.0');
 
 program
   .command('scan')
@@ -32,10 +34,12 @@ program
   .argument('<directory>', '存放客户联系记录文件的目录')
   .option('-d, --days <number>', '休眠客户判定天数（默认30天）', parseInt)
   .option('-w, --week-offset <number>', '周偏移量（0为当前周，1为下周，默认0）', parseInt)
+  .option('-o, --output <file>', '输出结果到指定文件（支持.txt, .json）')
   .action((directory, options) => {
     const config = {
       dormancyDays: options.days || 30,
-      weekOffset: options.weekOffset || 0
+      weekOffset: options.weekOffset || 0,
+      outputFile: options.output
     };
     runScan(directory, config);
   });
@@ -57,53 +61,82 @@ program
 program.parse();
 
 function runScan(directory, config) {
-  console.log(chalk.blue('\n🔍 开始扫描客户联系记录...\n'));
-  console.log(chalk.gray(`配置：休眠判定=${config.dormancyDays}天，周偏移=${config.weekOffset}\n`));
+  const parseErrors = [];
+  const outputLines = [];
+  
+  const log = (msg) => {
+    console.log(msg);
+    outputLines.push(msg.replace(/\x1b\[[0-9;]*m/g, ''));
+  };
+
+  log(chalk.blue('\n🔍 开始扫描客户联系记录...\n'));
+  log(chalk.gray(`配置：休眠判定=${config.dormancyDays}天，周偏移=${config.weekOffset}\n`));
 
   const excelFiles = findExcelFiles(directory);
   if (excelFiles.length === 0) {
-    console.log(chalk.yellow('❌ 未找到任何Excel文件'));
+    log(chalk.yellow('❌ 未找到任何Excel文件'));
     return;
   }
 
-  console.log(chalk.green(`✅ 找到 ${excelFiles.length} 个Excel文件\n`));
+  log(chalk.green(`✅ 找到 ${excelFiles.length} 个Excel文件\n`));
 
   const allRecords = [];
   excelFiles.forEach(file => {
-    const records = parseExcelFile(file);
-    allRecords.push(...records);
+    const result = parseExcelFile(file);
+    allRecords.push(...result.records);
+    if (result.error) {
+      parseErrors.push({
+        file: path.basename(file),
+        error: result.error
+      });
+    }
   });
 
   if (allRecords.length === 0) {
-    console.log(chalk.yellow('❌ 未提取到任何客户记录'));
+    log(chalk.yellow('❌ 未提取到任何客户记录'));
+    if (parseErrors.length > 0) {
+      printParseErrors(parseErrors, log);
+    }
     return;
   }
 
-  console.log(chalk.green(`✅ 共提取 ${allRecords.length} 条联系记录\n`));
+  log(chalk.green(`✅ 共提取 ${allRecords.length} 条联系记录\n`));
 
   const customerData = aggregateCustomerData(allRecords);
   const today = new Date();
-  const weekStart = startOfWeek(addDays(today, config.weekOffset * 7), { weekStartsOn: 1 });
+  const weekStart = addWeeks(startOfWeek(today, { weekStartsOn: 1 }), config.weekOffset);
   const weekEnd = endOfWeek(weekStart, { weekStartsOn: 1 });
 
-  console.log(chalk.bold.blue(`\n📅 ${format(weekStart, 'yyyy年MM月dd日')} - ${format(weekEnd, 'yyyy年MM月dd日')} 跟进清单`));
-  console.log(chalk.gray('='.repeat(80)));
+  log(chalk.bold.blue(`\n📅 ${format(weekStart, 'yyyy年MM月dd日')} - ${format(weekEnd, 'yyyy年MM月dd日')} 跟进清单`));
+  log(chalk.gray('='.repeat(80)));
 
   const followupList = generateFollowupList(customerData, weekStart, weekEnd, config.dormancyDays, today);
   
   if (followupList.length === 0) {
-    console.log(chalk.yellow('\n📭 本周没有需要跟进的客户\n'));
+    log(chalk.yellow('\n📭 本周没有需要跟进的客户\n'));
   } else {
-    printFollowupList(followupList);
+    printFollowupList(followupList, log);
   }
 
-  const dormantCustomers = findDormantCustomers(customerData, config.dormancyDays, today);
+  const allDormant = findDormantCustomers(customerData, config.dormancyDays, today);
+  const followupNames = new Set(followupList.map(c => c.name));
+  const dormantCustomers = allDormant.filter(c => !followupNames.has(c.name));
+  
   if (dormantCustomers.length > 0) {
-    console.log(chalk.bold.red(`\n⚠️ 休眠客户（超过${config.dormancyDays}天未联系）`));
-    console.log(chalk.gray('='.repeat(80)));
-    printDormantList(dormantCustomers, config.dormancyDays);
+    log(chalk.bold.red(`\n⚠️ 休眠客户（超过${config.dormancyDays}天未联系）`));
+    log(chalk.gray('='.repeat(80)));
+    printDormantList(dormantCustomers, config.dormancyDays, log);
   } else {
-    console.log(chalk.green('\n✅ 没有休眠客户\n'));
+    log(chalk.green('\n✅ 没有休眠客户\n'));
+  }
+
+  if (parseErrors.length > 0) {
+    printParseErrors(parseErrors, log);
+  }
+
+  if (config.outputFile) {
+    saveOutput(config.outputFile, outputLines, followupList, dormantCustomers);
+    log(chalk.green(`\n💾 结果已保存到: ${config.outputFile}`));
   }
 }
 
@@ -139,7 +172,15 @@ function parseExcelFile(filePath) {
   try {
     let workbook;
     if (ext === '.csv') {
-      const content = fs.readFileSync(filePath, 'utf8');
+      const buffer = fs.readFileSync(filePath);
+      const detected = jschardet.detect(buffer);
+      let encoding = detected && detected.encoding ? detected.encoding : 'UTF-8';
+      
+      if (encoding.toLowerCase().includes('gb') || encoding.toLowerCase() === 'cp936') {
+        encoding = 'GBK';
+      }
+      
+      const content = iconv.decode(buffer, encoding);
       workbook = XLSX.read(content, { type: 'string' });
     } else {
       const buffer = fs.readFileSync(filePath);
@@ -155,7 +196,7 @@ function parseExcelFile(filePath) {
         const customerNameIndex = findHeaderIndex(headers, ['客户名称', '客户名', '客户', '姓名', '客户姓名', '名称']);
         const followupDateIndex = findHeaderIndex(headers, ['跟进日期', '联系日期', '沟通日期', '日期', '拜访日期']);
         const nextContactIndex = findHeaderIndex(headers, ['下次联系', '下次跟进', '计划日期', '计划时间', '下次联系日期', '下次跟进日期']);
-        const todoIndex = findHeaderIndex(headers, ['待办事项', '待办', '备注', '记录', '跟进内容', '沟通内容', '事项']);
+        const todoIndex = findHeaderIndex(headers, ['待办事项', '待办', '备注', '跟进内容', '事项']);
         const phoneIndex = findHeaderIndex(headers, ['电话', '手机', '联系方式', '联系电话', '手机号']);
         
         for (let i = 1; i < jsonData.length; i++) {
@@ -196,11 +237,11 @@ function parseExcelFile(filePath) {
         }
       }
     });
+    
+    return { records, error: null };
   } catch (error) {
-    console.log(chalk.yellow(`⚠️ 解析文件 ${path.basename(filePath)} 时出错: ${error.message}`));
+    return { records, error: error.message };
   }
-  
-  return records;
 }
 
 function normalizeHeaders(headers) {
@@ -231,7 +272,7 @@ function parseDateValue(value) {
     if (value > 0) {
       const date = XLSX.SSF.parse_date_code(value);
       if (date) {
-        return new Date(date.y, date.m - 1, date.d);
+        return new Date(date.y, date.m, date.d);
       }
     }
   }
@@ -269,6 +310,7 @@ function parseDateValue(value) {
 
 function aggregateCustomerData(records) {
   const customerMap = new Map();
+  const today = startOfDay(new Date());
   
   records.forEach(record => {
     const key = record.customerName;
@@ -278,6 +320,7 @@ function aggregateCustomerData(records) {
         phone: record.phone,
         latestFollowupDate: null,
         nextContactDate: null,
+        allNextContactDates: [],
         todos: [],
         sources: []
       });
@@ -296,9 +339,7 @@ function aggregateCustomerData(records) {
     }
     
     if (record.nextContactDate) {
-      if (!customer.nextContactDate || isBefore(record.nextContactDate, customer.nextContactDate)) {
-        customer.nextContactDate = record.nextContactDate;
-      }
+      customer.allNextContactDates.push(record.nextContactDate);
     }
     
     if (record.todo && !customer.todos.includes(record.todo)) {
@@ -311,27 +352,51 @@ function aggregateCustomerData(records) {
     }
   });
   
+  customerMap.forEach(customer => {
+    if (customer.allNextContactDates.length > 0) {
+      const futureDates = customer.allNextContactDates.filter(d => !isBefore(d, today));
+      const pastDates = customer.allNextContactDates.filter(d => isBefore(d, today));
+      
+      if (futureDates.length > 0) {
+        customer.nextContactDate = futureDates.reduce((a, b) => isBefore(a, b) ? a : b);
+      } else if (pastDates.length > 0) {
+        customer.nextContactDate = pastDates.reduce((a, b) => isAfter(a, b) ? a : b);
+      }
+    }
+  });
+  
   return Array.from(customerMap.values());
 }
 
 function generateFollowupList(customers, weekStart, weekEnd, dormancyDays, today) {
   const followupList = [];
+  const todayStart = startOfDay(today);
   
   customers.forEach(customer => {
     let urgency = 0;
     let reason = [];
     let isDormant = false;
+    let overdueDays = 0;
     
     if (customer.latestFollowupDate) {
       const daysSinceFollowup = differenceInDays(today, customer.latestFollowupDate);
       if (daysSinceFollowup > dormancyDays) {
         isDormant = true;
-        urgency += 100;
+        const dormantOverdue = daysSinceFollowup - dormancyDays;
+        if (dormantOverdue <= 3) {
+          urgency += 100;
+        } else if (dormantOverdue <= 7) {
+          urgency += 120;
+        } else if (dormantOverdue <= 14) {
+          urgency += 140;
+        } else {
+          urgency += 160;
+        }
         reason.push(`休眠客户（${daysSinceFollowup}天未联系）`);
       }
     } else {
       isDormant = true;
-      urgency += 100;
+      urgency += 160;
       reason.push('休眠客户（无联系记录）');
     }
     
@@ -345,9 +410,23 @@ function generateFollowupList(customers, weekStart, weekEnd, dormancyDays, today
         reason.push('本周计划联系');
       }
       
-      if (isBefore(nextDate, startOfDay(today))) {
-        urgency += 30;
-        reason.push('计划联系日期已过');
+      if (isBefore(nextDate, todayStart)) {
+        overdueDays = differenceInDays(todayStart, nextDate);
+        let overdueScore = 0;
+        if (overdueDays <= 3) {
+          overdueScore = 10;
+          reason.push(`计划联系日期已过${overdueDays}天`);
+        } else if (overdueDays <= 7) {
+          overdueScore = 20;
+          reason.push(`计划联系日期已过${overdueDays}天`);
+        } else if (overdueDays <= 14) {
+          overdueScore = 30;
+          reason.push(`计划联系日期已过${overdueDays}天`);
+        } else {
+          overdueScore = 50;
+          reason.push(`计划联系日期已过${overdueDays}天`);
+        }
+        urgency += overdueScore;
       }
     }
     
@@ -356,7 +435,8 @@ function generateFollowupList(customers, weekStart, weekEnd, dormancyDays, today
         ...customer,
         urgency,
         reasons: reason,
-        isDormant
+        isDormant,
+        overdueDays
       });
     }
   });
@@ -378,41 +458,41 @@ function findDormantCustomers(customers, dormancyDays, today) {
   });
 }
 
-function printFollowupList(list) {
+function printFollowupList(list, log) {
   list.forEach((item, index) => {
     const statusColor = item.isDormant ? chalk.red : chalk.yellow;
     const number = String(index + 1).padStart(2, '0');
     
-    console.log(`\n${chalk.bold(`[${number}]`)} ${chalk.bold.blue(item.name)} ${item.phone ? chalk.gray(`(${item.phone})`) : ''}`);
-    console.log(`   ${statusColor('⚠️ 优先级: ' + item.reasons.join(', '))}`);
+    log(`\n${chalk.bold(`[${number}]`)} ${chalk.bold.blue(item.name)} ${item.phone ? chalk.gray(`(${item.phone})`) : ''}`);
+    log(`   ${statusColor('⚠️ 优先级: ' + item.reasons.join(', '))}`);
     
     if (item.latestFollowupDate) {
-      console.log(`   ${chalk.gray('📝 最新跟进: ')}${format(item.latestFollowupDate, 'yyyy-MM-dd')}`);
+      log(`   ${chalk.gray('📝 最新跟进: ')}${format(item.latestFollowupDate, 'yyyy-MM-dd')}`);
     }
     
     if (item.nextContactDate) {
       const nextDateFormatted = format(item.nextContactDate, 'yyyy-MM-dd');
       const today = startOfDay(new Date());
       if (isBefore(item.nextContactDate, today)) {
-        console.log(`   ${chalk.red('📅 下次联系: ' + nextDateFormatted + ' (已过期)')}`);
+        log(`   ${chalk.red('📅 下次联系: ' + nextDateFormatted + ' (已过期)')}`);
       } else {
-        console.log(`   ${chalk.green('📅 下次联系: ' + nextDateFormatted)}`);
+        log(`   ${chalk.green('📅 下次联系: ' + nextDateFormatted)}`);
       }
     }
     
     if (item.todos.length > 0) {
-      console.log(`   ${chalk.cyan('📋 待办事项:')}`);
+      log(`   ${chalk.cyan('📋 待办事项:')}`);
       item.todos.forEach((todo, i) => {
-        console.log(`      ${i + 1}. ${todo}`);
+        log(`      ${i + 1}. ${todo}`);
       });
     }
     
-    console.log(`   ${chalk.gray('📁 来源: ' + item.sources.join(', '))}`);
+    log(`   ${chalk.gray('📁 来源: ' + item.sources.join(', '))}`);
   });
-  console.log('');
+  log('');
 }
 
-function printDormantList(list, dormancyDays) {
+function printDormantList(list, dormancyDays, log) {
   const today = new Date();
   
   list.forEach((item, index) => {
@@ -424,12 +504,55 @@ function printDormantList(list, dormancyDays) {
       daysSince = `${days}天前`;
     }
     
-    console.log(`\n${chalk.bold(`[${number}]`)} ${chalk.bold.red(item.name)} ${item.phone ? chalk.gray(`(${item.phone})`) : ''}`);
-    console.log(`   ${chalk.red(`⚠️ 休眠状态: 超过${dormancyDays}天未联系`)}`);
-    console.log(`   ${chalk.gray('📝 最后联系: ' + (item.latestFollowupDate ? format(item.latestFollowupDate, 'yyyy-MM-dd') : '无'))} (${daysSince})`);
-    console.log(`   ${chalk.gray('📁 来源: ' + item.sources.join(', '))}`);
+    log(`\n${chalk.bold(`[${number}]`)} ${chalk.bold.red(item.name)} ${item.phone ? chalk.gray(`(${item.phone})`) : ''}`);
+    log(`   ${chalk.red(`⚠️ 休眠状态: 超过${dormancyDays}天未联系`)}`);
+    log(`   ${chalk.gray('📝 最后联系: ' + (item.latestFollowupDate ? format(item.latestFollowupDate, 'yyyy-MM-dd') : '无'))} (${daysSince})`);
+    log(`   ${chalk.gray('📁 来源: ' + item.sources.join(', '))}`);
   });
-  console.log('');
+  log('');
+}
+
+function printParseErrors(errors, log) {
+  log(chalk.bold.yellow(`\n⚠️ 解析失败汇总（共${errors.length}个文件）`));
+  log(chalk.gray('='.repeat(80)));
+  errors.forEach((err, index) => {
+    log(`\n${chalk.bold(`[${index + 1}]`)} ${chalk.red(err.file)}`);
+    log(`   ${chalk.yellow('错误: ' + err.error)}`);
+  });
+  log('');
+}
+
+function saveOutput(filePath, textLines, followupList, dormantList) {
+  const ext = path.extname(filePath).toLowerCase();
+  
+  if (ext === '.json') {
+    const jsonData = {
+      generatedAt: new Date().toISOString(),
+      followupList: followupList.map(item => ({
+        name: item.name,
+        phone: item.phone,
+        latestFollowupDate: item.latestFollowupDate ? format(item.latestFollowupDate, 'yyyy-MM-dd') : null,
+        nextContactDate: item.nextContactDate ? format(item.nextContactDate, 'yyyy-MM-dd') : null,
+        urgency: item.urgency,
+        reasons: item.reasons,
+        isDormant: item.isDormant,
+        overdueDays: item.overdueDays,
+        todos: item.todos,
+        sources: item.sources
+      })),
+      dormantList: dormantList.map(item => ({
+        name: item.name,
+        phone: item.phone,
+        latestFollowupDate: item.latestFollowupDate ? format(item.latestFollowupDate, 'yyyy-MM-dd') : null,
+        todos: item.todos,
+        sources: item.sources
+      }))
+    };
+    fs.writeFileSync(filePath, JSON.stringify(jsonData, null, 2), 'utf8');
+  } else {
+    const content = textLines.join('\n');
+    fs.writeFileSync(filePath, content, 'utf8');
+  }
 }
 
 function generateMockData(outputDir, config) {
